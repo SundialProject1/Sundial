@@ -1,13 +1,12 @@
 "use client";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { MessagesSquare, LineChart, Repeat, Wallet, Bot, Sparkles, Menu, X, Wrench, History, Code2, BookOpen, Settings, Gauge, ExternalLink } from "lucide-react";
+import { MessagesSquare, LineChart, Repeat, Wallet, Bot, Sparkles, Menu, X, Wrench, History, Code2, BookOpen, Settings, Gauge, ExternalLink, Flame } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Wordmark } from "./Logo";
 import WalletButton from "./WalletButton";
 import XLink from "./XLink";
-import { useStore, ownerKey } from "@/lib/store";
-import { useWallet } from "@/lib/wallet";
+import { useRays } from "@/lib/useRays";
 import { callTool } from "@/lib/useApi";
 import { CHAIN_NAME, NETWORK, FAUCET_URL } from "@/lib/constants";
 
@@ -19,6 +18,7 @@ const NAV = [
   { href: "/agents", label: "Agents", icon: Bot },
 ];
 const MORE = [
+  { href: "/burns", label: "Burn Ledger", icon: Flame },
   { href: "/utilities", label: "Utilities", icon: Gauge },
   { href: "/workshop", label: "Workshop", icon: Wrench },
   { href: "/rays", label: "Rays", icon: Sparkles },
@@ -29,16 +29,12 @@ const MORE = [
 ];
 
 function RayPill() {
-  const { address } = useWallet();
-  const owner = ownerKey(address);
-  const ensure = useStore((s) => s.ensureRays);
-  const lots = useStore((s) => s.rays[owner]?.lots);
-  const [mounted, setMounted] = useState(false);
-  useEffect(() => { setMounted(true); ensure(owner); }, [owner, ensure]);
-  const bal = mounted && lots ? lots.filter((l) => l.expiresAt > Date.now()).reduce((s, l) => s + l.remaining, 0) : 0;
+  const { status } = useRays();
+  const label = !status || !status.enforced ? null : status.signedIn ? `${status.balance.toFixed(2)} Rays` : "Sign in for Rays";
+  if (!label) return null;
   return (
     <Link href="/rays" className="tag hidden !bg-card sm:inline-flex" title="Rays power your agents">
-      <Sparkles size={12} className="text-clay" /> <span className="mono">{mounted ? bal.toFixed(2) : "—"}</span> Rays
+      <Sparkles size={12} className="text-clay" /> <span className="mono">{label}</span>
     </Link>
   );
 }

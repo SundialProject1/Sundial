@@ -4,12 +4,13 @@ import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { useWallet } from "@/lib/wallet";
+import { useWallet, errorText } from "@/lib/wallet";
+import { useRays, authHeaders, sessionToken, raysChanged } from "@/lib/useRays";
 import { ArrowUp, Plus, Trash2, Wrench, ChevronDown, Sparkles, Square } from "lucide-react";
-import { useStore, ownerKey, type ChatMessage, type Part } from "@/lib/store";
+import { useStore, type ChatMessage, type Part } from "@/lib/store";
 import { useAgents, AgentBadge } from "@/lib/useAgents";
 import { TOOL_LABELS } from "@/lib/tool-names";
-import { RAY_PER_MESSAGE, TREASURY } from "@/lib/constants";
+import { RAY_PER_MESSAGE } from "@/lib/constants";
 import { uid, timeAgo } from "@/lib/format";
 import type { PendingAction } from "@/lib/actions";
 import ActionCard from "./ActionCard";
@@ -38,7 +39,6 @@ export default function Chat() {
   const mounted = useMounted();
   const { address } = useWallet();
   const wallet = address ?? null;
-  const owner = ownerKey(wallet);
   const { all, byId } = useAgents();
   const store = useStore();
   const chats = useMemo(() => Object.values(store.chats).sort((a, b) => b.updatedAt - a.updatedAt), [store.chats]);
@@ -52,6 +52,7 @@ export default function Chat() {
   const [busy, setBusy] = useState(false);
   const [mode, setMode] = useState<"claude" | "gemini" | "offline" | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const rays = useRays();
   const [pickerOpen, setPickerOpen] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -80,12 +81,9 @@ export default function Chat() {
     let useAgent = agent;
     if (lead && byId[lead[1].toLowerCase()]) { useAgent = byId[lead[1].toLowerCase()]; text = text.slice(lead[0].length); setAgentId(useAgent.id); }
 
-    // Rays
-    store.ensureRays(owner);
-    if (TREASURY) {
-      if (!store.spendRays(owner, chatId ?? "new", `message to ${useAgent.name}`)) { setNotice("You're out of Rays. Top up to keep chatting."); return; }
-    } else {
-      store.spendRays(owner, chatId ?? "new", `message to ${useAgent.name}`) || null;
+    // Rays are charged by the server: signed-in wallets spend their balance, everyone else gets a small daily allowance.
+    if (rays.status?.enforced && wallet && !sessionToken(wallet)) {
+      try { await rays.signIn(); } catch (e) { setNotice(`Sign in with your wallet to use your Rays: ${errorText(e)}`); return; }
     }
     setNotice(null);
 
@@ -106,14 +104,21 @@ export default function Chat() {
     const ac = new AbortController(); abortRef.current = ac;
     try {
       const res = await fetch("/api/chat", {
-        method: "POST", signal: ac.signal, headers: { "content-type": "application/json" },
+        method: "POST", signal: ac.signal, headers: { "content-type": "application/json", ...authHeaders(wallet) },
         body: JSON.stringify({
           messages: history, wallet,
           agent: { id: useAgent.id, name: useAgent.name, instructions: useAgent.instructions, tools: useAgent.tools, handoffs: useAgent.handoffs },
           roster: all.filter((a) => a.id !== useAgent.id).map((a) => ({ id: a.id, name: a.name, role: a.role })),
         }),
       });
+      if (res.status === 402) {
+        const j = await res.json().catch(() => ({ error: "Out of Rays." }));
+        setNotice(j.error);
+        patch((ps) => [...ps, { type: "text", text: `**${j.error}** [Get Rays](/rays)` }]);
+        return;
+      }
       if (!res.ok || !res.body) throw new Error((await res.text()) || `HTTP ${res.status}`);
+      if (res.headers.get("x-rays-left")) raysChanged();
       const reader = res.body.getReader();
       const dec = new TextDecoder();
       let buf = "";

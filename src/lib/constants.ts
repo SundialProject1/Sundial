@@ -81,3 +81,12 @@ export const TOKEN_SYMBOL = "SUNDIAL";
 export const TOKEN_CA = "m4kTtLdsUL3PNzFMChkggtAUWMpEcQvekUfns53sund";
 export const TOKEN_BUY_URL = `https://jup.ag/swap/SOL-${TOKEN_CA}`;
 export const TOKEN_CHART_URL = `https://dexscreener.com/solana/${TOKEN_CA}`;
+
+/** Buyback & burn: the wallet that collects $SUNDIAL fees, buys $SUNDIAL back and burns it. */
+export const BUYBACK_WALLET = "3P4cEQmv2wWwLtuzU6UCev6tHb1GL55mhtR1yEK4RxgT";
+/** Share of collected revenue that goes to buyback & burn, in percent. */
+export const BUYBACK_SHARE = 50;
+/** Memo written into every buyback transaction, so the ledger can tell buybacks from other burns. */
+export const BUYBACK_MEMO = "SUNDIAL_BUYBACK_BURN";
+export const TOKEN_INITIAL_SUPPLY = 1_000_000_000;
+export const TOKEN_DECIMALS = 6;

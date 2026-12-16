@@ -159,7 +159,7 @@ export default function Landing() {
       <footer className="border-t border-line bg-card/50">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-5 py-8 text-sm text-ink-2">
           <span className="flex items-center gap-3"><SundialMark size={26} /> <span><span className="display tracking-[0.14em] text-ink">SUNDIAL</span><span className="serif block italic text-ink-3">{MOTTO}: nothing moves unless you approve.</span></span></span>
-          <span className="flex gap-5"><Link href="/guide" className="hover:text-ink">Guide</Link><Link href="/utilities" className="hover:text-ink">Utilities</Link><Link href="/developers" className="hover:text-ink">Developers</Link><Link href="/markets" className="hover:text-ink">Markets</Link><a href={TOKEN_CHART_URL} target="_blank" rel="noreferrer" className="hover:text-ink">Chart</a><XLink className="hover:text-ink" label /></span>
+          <span className="flex gap-5"><Link href="/guide" className="hover:text-ink">Guide</Link><Link href="/utilities" className="hover:text-ink">Utilities</Link><Link href="/developers" className="hover:text-ink">Developers</Link><Link href="/markets" className="hover:text-ink">Markets</Link><Link href="/burns" className="hover:text-ink">Burns</Link><a href={TOKEN_CHART_URL} target="_blank" rel="noreferrer" className="hover:text-ink">Chart</a><XLink className="hover:text-ink" label /></span>
         </div>
       </footer>
     </div>

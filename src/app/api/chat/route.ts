@@ -4,6 +4,8 @@ import { runTool, toolJsonSchemas, TOOL_NAMES } from "@/lib/tools";
 import { runOffline, OFFLINE_HELP } from "@/lib/offline";
 import { isValidAddress } from "@/lib/chain";
 import { CHAIN_NAME } from "@/lib/constants";
+import { raysEnforced, chargeMessage, UNITS_PER_RAY } from "@/lib/rays";
+import { sessionWallet, clientIp } from "@/lib/session";
 
 export const maxDuration = 300;
 
@@ -42,6 +44,22 @@ export async function POST(req: Request) {
   const allowed = body.agent.tools.filter((t) => (TOOL_NAMES as string[]).includes(t));
   const ctx = { wallet };
 
+  // Rays: charge one message before running the model (signed-in wallet balance, or the guest daily allowance).
+  let raysLeft: string | null = null;
+  if (raysEnforced()) {
+    const signedIn = sessionWallet(req);
+    try {
+      const c = await chargeMessage({ wallet: signedIn, ip: clientIp(req) }, `message to ${body.agent.name}`);
+      if (!c.ok) return Response.json({
+        error: c.guest ? "You've used today's free messages. Connect and sign in with your wallet to keep chatting." : "You're out of Rays. Top up on the Rays page to keep chatting.",
+        code: c.guest ? "GUEST_LIMIT" : "NO_RAYS",
+      }, { status: 402 });
+      raysLeft = c.guest ? `guest:${c.left}` : (Number(c.left) / UNITS_PER_RAY).toFixed(2);
+    } catch (e) {
+      return Response.json({ error: `Couldn't check your Rays: ${errorText(e)}` }, { status: 503 });
+    }
+  }
+
   const stream = new ReadableStream({
     async start(controller) {
       const enc = new TextEncoder();
@@ -62,7 +80,7 @@ export async function POST(req: Request) {
       }
     },
   });
-  return new Response(stream, { headers: { "content-type": "application/x-ndjson; charset=utf-8", "cache-control": "no-store" } });
+  return new Response(stream, { headers: { "content-type": "application/x-ndjson; charset=utf-8", "cache-control": "no-store", ...(raysLeft ? { "x-rays-left": raysLeft } : {}) } });
 }
 
 function errorText(e: unknown) {

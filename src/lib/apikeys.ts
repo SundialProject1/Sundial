@@ -1,7 +1,9 @@
 import { createHmac, randomBytes, timingSafeEqual } from "crypto";
 
 function secret() {
-  return process.env.API_KEY_SECRET || process.env.ANTHROPIC_API_KEY || "sundial-dev-secret-change-me";
+  const s = process.env.API_KEY_SECRET;
+  if (!s && process.env.NODE_ENV === "production") throw new Error("API_KEY_SECRET is not set.");
+  return s || "sundial-local-dev-only";
 }
 /** Stateless keys: sdl_<id>.<hmac>. The server verifies the signature; no database needed. */
 export function mintKey(name: string) {

@@ -19,6 +19,7 @@ type ConnectFeature = { connect: (input?: { silent?: boolean }) => Promise<{ acc
 type DisconnectFeature = { disconnect: () => Promise<void> };
 type EventsFeature = { on: (event: "change", cb: (p: { accounts?: readonly WalletAccount[] }) => void) => () => void };
 type SignAndSendFeature = { signAndSendTransaction: (...inputs: { account: WalletAccount; chain: string; transaction: Uint8Array; options?: { skipPreflight?: boolean; preflightCommitment?: string; maxRetries?: number } }[]) => Promise<{ signature: Uint8Array }[]> };
+type SignMessageFeature = { signMessage: (...inputs: { account: WalletAccount; message: Uint8Array }[]) => Promise<{ signedMessage: Uint8Array; signature: Uint8Array }[]> };
 type SignFeature = { signTransaction: (...inputs: { account: WalletAccount; chain?: string; transaction: Uint8Array }[]) => Promise<{ signedTransaction: Uint8Array }[]> };
 
 const feat = <T,>(w: Wallet, name: string) => (w.features as Record<string, unknown>)[name] as T | undefined;
@@ -37,6 +38,8 @@ type WalletState = {
   /** Send every step of an action in order; resolves with all signatures. */
   sendAction: (a: Pick<PendingAction, "steps">, onStep?: (i: number, sig?: string) => void) => Promise<string[]>;
   sendTx: (tx: TxRequest) => Promise<string>;
+  /** Sign a plain-text message (sign-in). Resolves with the base58 signature. */
+  signMessage: (text: string) => Promise<string>;
 };
 
 const Ctx = createContext<WalletState | null>(null);
@@ -169,6 +172,15 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
     return sig;
   }, []);
 
+  const signMessage = useCallback(async (text: string): Promise<string> => {
+    const { w, a } = ref.current;
+    if (!w || !a) throw new Error("Connect a wallet first.");
+    const f = feat<SignMessageFeature>(w, "solana:signMessage");
+    if (!f) throw new Error(`${w.name} can't sign messages. Try Phantom, Solflare or Backpack.`);
+    const [{ signature }] = await f.signMessage({ account: a, message: new TextEncoder().encode(text) });
+    return bs58.encode(signature);
+  }, []);
+
   const sendAction = useCallback(async (act: Pick<PendingAction, "steps">, onStep?: (i: number, sig?: string) => void) => {
     const sigs: string[] = [];
     for (let i = 0; i < act.steps.length; i++) {
@@ -183,8 +195,8 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
   const value = useMemo<WalletState>(() => ({
     address: account?.address ?? null, connecting, wallet: active ? { name: active.name, icon: active.icon } : null, wallets,
     modalOpen, openModal: () => setModalOpen(true), closeModal: () => setModalOpen(false),
-    connect, disconnect, sendAction, sendTx,
-  }), [account, connecting, active, wallets, modalOpen, connect, disconnect, sendAction, sendTx]);
+    connect, disconnect, sendAction, sendTx, signMessage,
+  }), [account, connecting, active, wallets, modalOpen, connect, disconnect, sendAction, sendTx, signMessage]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
