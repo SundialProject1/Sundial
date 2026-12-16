@@ -1,0 +1,11 @@
+{
+  "name": "Sundial",
+  "symbol": "SUNDIAL",
+  "description": "Sundial — your Solana wallet, in plain English. AI agents that research, swap and send for you, and nothing moves without your approval. Nihil movetur nisi te probante.",
+  "image": "https://www.sundial-sol.com/token/logo.png",
+  "external_url": "https://www.sundial-sol.com",
+  "website": "https://www.sundial-sol.com",
+  "twitter": "https://x.com/SundialSol",
+  "extensions": { "website": "https://www.sundial-sol.com", "twitter": "https://x.com/SundialSol" },
+  "properties": { "files": [{ "uri": "https://www.sundial-sol.com/token/logo.png", "type": "image/png" }], "category": "image" }
+}
