@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { Gauge, ExternalLink, Calculator, Fingerprint, ShieldCheck, Binary, KeyRound, Search, RefreshCw, Copy, Check, Recycle } from "lucide-react";
+import { Gauge, ExternalLink, Calculator, Fingerprint, ShieldCheck, Binary, KeyRound, Search, RefreshCw, Copy, Check, Recycle, GraduationCap, AlertTriangle, CheckCircle2 } from "lucide-react";
 import { PublicKey, VersionedTransaction } from "@solana/web3.js";
 import { getAssociatedTokenAddressSync, TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID } from "@solana/spl-token";
 import bs58 from "bs58";
@@ -12,6 +12,7 @@ import { CHAIN_NAME, EXPLORER_BASE, FAUCET_URL, EXPLORER, NETWORK, isBase58Addre
 import { programLabel } from "@/lib/programs";
 import { fmtUsd, fmtNum, short } from "@/lib/format";
 import { PageHead, Spinner, Stat } from "@/components/ui";
+import type { Portfolio } from "@/lib/chain";
 
 function Tool({ id, icon, title, sub, children }: { id: string; icon: React.ReactNode; title: string; sub: string; children: React.ReactNode }) {
   return (
@@ -155,6 +156,112 @@ function Delegations() {
   );
 }
 
+
+type GradeCheck = { ok: boolean; label: string; detail: string; fix?: { tool: string; label: string; done: string } };
+type Report = { score: number; grade: string; checks: GradeCheck[]; netUsd: number; assets: number };
+
+const RENT = 0.00203928;
+function gradeOf(score: number) { return score >= 100 ? "A+" : score >= 90 ? "A" : score >= 80 ? "B" : score >= 70 ? "C" : score >= 60 ? "D" : "F"; }
+
+function buildReport(p: Portfolio, dels: Delegation[]): Report {
+  let score = 100;
+  const checks: GradeCheck[] = [];
+  const unlimited = dels.filter((d) => d.unlimited).length;
+  const delPenalty = Math.min(50, unlimited * 25 + (dels.length - unlimited) * 10);
+  score -= delPenalty;
+  checks.push(dels.length
+    ? { ok: false, label: `${dels.length} open delegation${dels.length > 1 ? "s" : ""}`, detail: unlimited ? `${unlimited} can move an entire token balance without asking you.` : "Another address may move some of your tokens.", fix: { tool: "prepare_revoke", label: "Revoke all", done: "Delegations revoked." } }
+    : { ok: true, label: "No delegations", detail: "Nobody else can move your tokens." });
+  const empty = p.emptyAccounts;
+  score -= Math.min(20, empty * 2);
+  checks.push(empty
+    ? { ok: false, label: `${empty} empty account${empty > 1 ? "s" : ""}`, detail: `≈${fmtNum(empty * RENT)} SOL of rent is stuck in ${empty > 1 ? "them" : "it"}. You can get it back.`, fix: { tool: "prepare_close_empty", label: `Reclaim ${fmtNum(empty * RENT)} SOL`, done: "Closed. Rent returned to your wallet." } }
+    : { ok: true, label: "No empty accounts", detail: "No rent is stuck in old token accounts." });
+  const spam = p.holdings.filter((h) => h.kind !== "native" && !h.verified && h.usdValue < 0.01).length;
+  score -= Math.min(15, spam);
+  checks.push(spam
+    ? { ok: false, label: `${spam} spam or dust token${spam > 1 ? "s" : ""}`, detail: "Unverified tokens worth under a cent. Never click links in their names or try to sell them on unknown sites." }
+    : { ok: true, label: "No spam tokens", detail: "Every token here is verified or has real value." });
+  const lowGas = p.native < 0.01;
+  if (lowGas) score -= 10;
+  checks.push(lowGas
+    ? { ok: false, label: "Low SOL for fees", detail: `Only ${fmtNum(p.native)} SOL. Keep at least 0.01 SOL so transactions don't fail.` }
+    : { ok: true, label: "Enough SOL for fees", detail: `${fmtNum(p.native)} SOL covers thousands of transactions.` });
+  score = Math.max(0, score);
+  return { score, grade: gradeOf(score), checks, netUsd: p.totalUsd, assets: p.holdings.length };
+}
+
+const GRADE_COLOR: Record<string, string> = { "A+": "text-ok", A: "text-ok", B: "text-ok", C: "text-clay", D: "text-bad", F: "text-bad" };
+
+function ReportCard() {
+  const { address, sendAction, openModal } = useWallet();
+  const [a, setA] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const [rep, setRep] = useState<(Report & { addr: string }) | null>(null);
+  const [msg, setMsg] = useState<{ ok: boolean; t: string; hash?: string } | null>(null);
+  const target = a || address || "";
+  const key = validKey(target);
+
+  async function scan(addr = target) {
+    if (!validKey(addr)) return;
+    setBusy(true); setErr(null); setMsg(null);
+    try {
+      const [p, d] = await Promise.all([callTool<Portfolio>("get_portfolio", { address: addr }), callTool<{ delegations: Delegation[] }>("check_delegations", { owner: addr })]);
+      if (p.isError || !p.data) throw new Error(p.text.replace(/^\w+ failed: /, ""));
+      setRep({ ...buildReport(p.data, d.data?.delegations ?? []), addr });
+    } catch (e) { setErr(errorText(e)); } finally { setBusy(false); }
+  }
+  async function fix(c: GradeCheck) {
+    if (!c.fix || !address) return;
+    setBusy(true); setMsg(null);
+    try {
+      const r = await callTool(c.fix.tool, {}, address);
+      if (r.isError || !r.action) throw new Error(r.text.replace(/^\w+ failed: /, ""));
+      const h = await sendAction(r.action);
+      setMsg({ ok: true, t: c.fix.done, hash: h.at(-1) });
+      setTimeout(() => scan(address), 2500);
+    } catch (e) { setMsg({ ok: false, t: errorText(e) }); } finally { setBusy(false); }
+  }
+  const mine = !!rep && rep.addr === address;
+  const tweet = rep ? `My Solana wallet got a${/^[AF]/.test(rep.grade) ? "n" : ""} ${rep.grade} (${rep.score}/100) on the Sundial Wallet Report Card ☀\n\nCheck yours free: https://www.sundial-sol.com/utilities#report\n\n$SUNDIAL @SundialSol` : "";
+
+  return (
+    <Tool id="report" icon={<GraduationCap size={18} />} title="Wallet report card" sub="Grade any wallet's safety and hygiene, A+ to F, and fix problems in one click">
+      <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); scan(); }}>
+        <input className="input mono text-sm" placeholder={address ? `Your wallet (${short(address, 4)}) or any address` : "Paste any Solana wallet address"} value={a} onChange={(e) => { setA(e.target.value.trim()); setRep(null); }} />
+        <button className="btn btn-clay shrink-0" disabled={!key || busy}>{busy ? <Spinner /> : "Grade it"}</button>
+        {!address && !a && <button type="button" className="btn shrink-0" onClick={openModal}>Connect</button>}
+      </form>
+      {a && !key && <p className="mt-2 text-sm text-bad">Not a valid Solana address.</p>}
+      {err && <p className="mt-2 text-sm text-bad">{err}</p>}
+      {rep && (
+        <div className="mt-4 grid gap-4 md:grid-cols-[200px_1fr]">
+          <div className="flex flex-col items-center justify-center rounded-2xl bg-paper-2 p-5 text-center">
+            <div className={`display text-7xl leading-none ${GRADE_COLOR[rep.grade]}`}>{rep.grade}</div>
+            <div className="mt-2 text-sm font-semibold text-ink-2">{rep.score}/100</div>
+            <div className="mono mt-1 text-xs text-ink-3">{short(rep.addr, 5)}</div>
+            <div className="mt-2 text-xs text-ink-3">{fmtUsd(rep.netUsd)} · {rep.assets} assets</div>
+          </div>
+          <div className="space-y-2">
+            {rep.checks.map((c) => (
+              <div key={c.label} className={`flex items-start gap-3 rounded-xl p-3 text-sm ${c.ok ? "bg-ok/8" : "bg-bad/8"}`}>
+                {c.ok ? <CheckCircle2 size={17} className="mt-0.5 shrink-0 text-ok" /> : <AlertTriangle size={17} className="mt-0.5 shrink-0 text-bad" />}
+                <div className="min-w-0 flex-1"><div className="font-semibold text-ink">{c.label}</div><div className="text-ink-2">{c.detail}</div></div>
+                {c.fix && mine && <button className="btn btn-sm shrink-0" disabled={busy} onClick={() => fix(c)}>{c.fix.label}</button>}
+              </div>
+            ))}
+            {!mine && rep.checks.some((c) => c.fix) && <p className="text-xs text-ink-3">Connect this wallet to fix these in one click.</p>}
+            {msg && <p className={`text-sm ${msg.ok ? "text-ok" : "text-bad"}`}>{msg.t} {msg.hash && <a className="underline" href={EXPLORER(msg.hash)} target="_blank" rel="noreferrer">receipt</a>}</p>}
+            <a className="btn btn-sm btn-sun" href={`https://x.com/intent/tweet?text=${encodeURIComponent(tweet)}`} target="_blank" rel="noreferrer">Share my grade on X <ExternalLink size={12} /></a>
+          </div>
+        </div>
+      )}
+      <p className="mt-3 text-xs text-ink-3">Read-only: grading never asks for a signature. Fixes are prepared as transactions you approve in your own wallet.</p>
+    </Tool>
+  );
+}
+
 function Decoder() {
   const [data, setData] = useState("");
   const out = useMemo(() => {
@@ -218,12 +325,13 @@ function TxLookup() {
 }
 
 export default function Utilities() {
-  const nav = [["network", "Network"], ["delegations", "Delegations"], ["units", "Units"], ["address", "Address"], ["decode", "Decoder"], ["ata", "Token accounts"], ["tx", "Tx lookup"]];
+  const nav = [["report", "Report card"], ["network", "Network"], ["delegations", "Delegations"], ["units", "Units"], ["address", "Address"], ["decode", "Decoder"], ["ata", "Token accounts"], ["tx", "Tx lookup"]];
   return (
     <div className="mx-auto max-w-6xl px-4 py-8 md:px-6">
       <PageHead kicker="Toolbox" title="Utilities" sub={`Everyday tools for ${CHAIN_NAME}: network health, delegations and rent, conversions, and decoding. Everything runs in your browser or reads public chain data.`} />
       <div className="mb-5 flex flex-wrap gap-1.5">{nav.map(([id, l]) => <a key={id} href={`#${id}`} className="tag !bg-card hover:border-clay">{l}</a>)}</div>
       <div className="space-y-5">
+        <ReportCard />
         <Network />
         <div className="grid gap-5 lg:grid-cols-2">
           <Delegations />
