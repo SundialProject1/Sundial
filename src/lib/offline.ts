@@ -41,6 +41,11 @@ export function planOffline(text: string, allowedTools: string[]): { steps: Offl
   if (m && allow("prepare_wrap")) return one("prepare_wrap", { direction: "unwrap" });
   m = lower.match(/\bwrap\s+([\d.,]+)/);
   if (m && allow("prepare_wrap")) return one("prepare_wrap", { direction: "wrap", amount: num(m[1]) });
+  // wallet report card
+  if (/(report card|grade|score|rate)\b.*\bwallet|\bwallet\b.*(report card|grade|score|health)|^\s*report card/.test(lower) && allow("wallet_report")) {
+    const addr = t.match(/[1-9A-HJ-NP-Za-km-z]{32,44}/)?.[0];
+    return one("wallet_report", addr ? { address: addr } : {});
+  }
   // rent / delegations
   if (/(reclaim|recover|close).*(rent|empty|accounts?)/.test(lower) && allow("prepare_close_empty")) return one("prepare_close_empty", {});
   m = t.match(/revoke(?:\s+(?:all|everything|delegations?))?(?:\s+(?:on|for)?\s*\$?([A-Za-z0-9]+))?/i);

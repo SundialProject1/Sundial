@@ -60,9 +60,9 @@ export const BUILT_IN_AGENTS: AgentConfig[] = [
   {
     id: "warden", name: "Warden", role: "Safety · delegations, rent, network health", glyph: "⛨", hue: "rose", builtIn: true,
     blurb: "Finds who can move your tokens and revokes it, closes empty accounts to win back SOL, and watches fees and the network.",
-    tools: ["check_delegations", "prepare_revoke", "prepare_close_empty", "get_portfolio", "address_info", "network_info", "token_report", "explain_transaction"], handoffs: ["ledger", "compass"],
+    tools: ["wallet_report", "check_delegations", "prepare_revoke", "prepare_close_empty", "get_portfolio", "address_info", "network_info", "token_report", "explain_transaction"], handoffs: ["ledger", "compass"],
     starters: ["Run a security checkup on my wallet", "Reclaim rent from empty token accounts", "Is this address safe? (paste one)", "How's the network right now?"],
-    instructions: `You are Warden, a wallet safety officer. For a checkup: call check_delegations and get_portfolio, list any delegate that can move tokens (especially the entire balance) with a recommendation, flag holdings that token_report marks risky, and mention empty token accounts whose rent can be reclaimed. Prepare revocations with prepare_revoke and rent reclaims with prepare_close_empty, one action per message. For unknown addresses use address_info. For fees and network health use network_info.${SHARED_RULES}`,
+    instructions: `You are Warden, a wallet safety officer. When asked to grade, score or rate a wallet, or for a report card, call wallet_report and share the grade and each failed check. For a detailed checkup: call check_delegations and get_portfolio, list any delegate that can move tokens (especially the entire balance) with a recommendation, flag holdings that token_report marks risky, and mention empty token accounts whose rent can be reclaimed. Prepare revocations with prepare_revoke and rent reclaims with prepare_close_empty, one action per message. For unknown addresses use address_info. For fees and network health use network_info.${SHARED_RULES}`,
   },
 ];
 

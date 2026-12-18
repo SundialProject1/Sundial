@@ -12,6 +12,7 @@ import { rpc, getPortfolio, getRecentTransactions, getTransaction, isValidAddres
 import { getQuote, buildSwapSteps } from "./dex";
 import { pack, solTransferGroup, splTransferGroup, feeGroup, wrapGroup, unwrapGroup, revokeGroup, closeGroup, RENT_EXEMPT_MIN_LAMPORTS, TOKEN_ACCOUNT_RENT_SOL, type IxGroup } from "./txbuild";
 import { fmtNum, fmtUsd, short, uid } from "./format";
+import { buildReport } from "./report";
 import type { PendingAction, TxRequest } from "./actions";
 
 export type { PendingAction, TxRequest };
@@ -466,6 +467,23 @@ export const TOOLS = [
         EXPLORER(tx.hash),
       ].filter(Boolean).join("\n");
       return { text, data: tx };
+    },
+  }),
+  def({
+    name: "wallet_report",
+    description: "Wallet Report Card: grade any Solana wallet's safety and hygiene from A+ to F (score out of 100). Checks open token delegations, SOL rent stuck in empty accounts, spam/dust tokens, and whether there is enough SOL for fees. Each failed check names the prepare_* tool that fixes it.",
+    readOnly: true,
+    schema: z.object({ address: z.string().optional().describe("Defaults to the connected wallet") }),
+    run: async ({ address }, ctx) => {
+      const a = address || needWallet(ctx);
+      if (!isValidAddress(a)) throw new Error("That is not a valid Solana address.");
+      const [p, accts] = await Promise.all([getPortfolio(a), tokenAccounts(a)]);
+      const delegated = accts.filter((x) => x.delegate);
+      const meta = await Promise.all(delegated.map((x) => tokenMeta(x.mint).catch(() => null)));
+      const dels = delegated.map((x, i) => ({ delegate: x.delegate!, symbol: meta[i]?.symbol ?? short(x.mint), unlimited: x.delegatedRaw >= x.raw && x.raw > BigInt(0) }));
+      const r = buildReport(p, dels);
+      const lines = r.checks.map((c) => `${c.ok ? "✓" : "✗"} ${c.label}: ${c.detail}${c.fix ? ` (fix: ${c.fix.tool})` : ""}`);
+      return { text: `Wallet ${short(a, 6)} grade: ${r.grade} (${r.score}/100). Net worth ${fmtUsd(r.netUsd)} across ${r.assets} assets.\n${lines.join("\n")}\nFull card: https://www.sundial-sol.com/utilities#report`, data: r };
     },
   }),
   def({
