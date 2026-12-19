@@ -2,7 +2,7 @@
 export const TOOL_NAMES = [
   "get_prices", "search_tokens", "top_tokens", "token_report", "get_portfolio", "recent_activity",
   "swap_quote", "prepare_swap", "prepare_transfer", "prepare_batch_transfer", "prepare_wrap",
-  "check_delegations", "prepare_revoke", "prepare_close_empty", "network_info", "address_info", "explain_transaction", "sol_price_history", "wallet_report",
+  "check_delegations", "prepare_revoke", "prepare_close_empty", "network_info", "address_info", "explain_transaction", "sol_price_history", "wallet_report", "prepare_limit_order", "list_limit_orders", "prepare_cancel_limit_order",
 ] as const;
 export const TOOL_LABELS: Record<string, { label: string; blurb: string; writes: boolean }> = {
   get_prices: { label: "Prices", blurb: "USD prices and 24h change", writes: false },
@@ -23,5 +23,8 @@ export const TOOL_LABELS: Record<string, { label: string; blurb: string; writes:
   address_info: { label: "Address lookup", blurb: "Wallet, program, mint, or token account", writes: false },
   explain_transaction: { label: "Explain tx", blurb: "What a transaction did, in plain words", writes: false },
   sol_price_history: { label: "SOL history", blurb: "Daily SOL prices", writes: false },
+  prepare_limit_order: { label: "Limit order", blurb: "Auto-buy the dip or take profit via Jupiter", writes: true },
+  list_limit_orders: { label: "Open orders", blurb: "Your active limit orders", writes: false },
+  prepare_cancel_limit_order: { label: "Cancel order", blurb: "Cancel limit orders, get tokens back", writes: true },
   wallet_report: { label: "Wallet report card", blurb: "Grade any wallet A+ to F, with fixes", writes: false },
 };

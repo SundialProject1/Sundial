@@ -57,6 +57,25 @@ export function planOffline(text: string, allowedTools: string[]): { steps: Offl
   // network
   if (/\b(gas|fees? right now|network|priority fee|tps|slot|rpc|faucet|transaction cost|cost right now)\b/.test(lower) && allow("network_info")) return one("network_info", {});
   // swap / buy / sell
+  // limit orders: conditional buys/sells must never become instant swaps
+  if (/\b(if|when|once)\b.*\b(drops?|dips?|falls?|hits?|reach(es)?|goes|rises?|pumps?)\b|\blimit (buy|sell|order)|\btake profit\b|\bsnipe\b/.test(lower)) {
+    if (/\b(cancel|close)\b/.test(lower) && allow("prepare_cancel_limit_order")) return one("prepare_cancel_limit_order", {});
+    if (/\b(my|open|show|list)\b.*\borders?\b/.test(lower) && allow("list_limit_orders")) return one("list_limit_orders", {});
+    const side = /\b(sell|take profit)\b/.test(lower) ? "sell" : "buy";
+    const amt = t.match(/([\d.,]+)\s*(sol|usdc)?/i);
+    const tok = t.match(new RegExp(`(?:of|buy|sell|snipe)\\s+(?:[\\d.,]+\\s*(?:sol|usdc)?\\s*(?:of\\s+)?)?${TOK}`, "i"));
+    const pct = t.match(/([\d.]+)\s*%/);
+    const price = t.match(/\$\s*([\d.]+)/);
+    if (allow("prepare_limit_order") && amt && tok && (pct || price)) {
+      const args: Record<string, unknown> = { side, token: tok[1], amount: num(amt[1]) };
+      if (amt[2] && side === "buy") args.pay_with = amt[2].toUpperCase();
+      if (price) args.price_usd = Number(price[1]); else args.change_pct = (side === "buy" ? -1 : 1) * Number(pct![1]);
+      return one("prepare_limit_order", args);
+    }
+    return null;
+  }
+  if (/\b(my|open|show|list)\b.*\blimit orders?\b/.test(lower) && allow("list_limit_orders")) return one("list_limit_orders", {});
+  if (/\bcancel\b.*\b(limit )?orders?\b/.test(lower) && allow("prepare_cancel_limit_order")) return one("prepare_cancel_limit_order", {});
   m = t.match(new RegExp(`(?:swap|convert|trade)\\s+([\\d.,]+)\\s*${TOK}\\s+(?:to|for|into|→)\\s+${TOK}`, "i"));
   if (m && (allow("prepare_swap") || allow("swap_quote"))) {
     const [, amt, from, to] = m;

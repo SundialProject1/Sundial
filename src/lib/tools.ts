@@ -13,6 +13,7 @@ import { getQuote, buildSwapSteps } from "./dex";
 import { pack, solTransferGroup, splTransferGroup, feeGroup, wrapGroup, unwrapGroup, revokeGroup, closeGroup, RENT_EXEMPT_MIN_LAMPORTS, TOKEN_ACCOUNT_RENT_SOL, type IxGroup } from "./txbuild";
 import { fmtNum, fmtUsd, short, uid } from "./format";
 import { buildReport } from "./report";
+import { createLimitOrder, activeLimitOrders, cancelLimitOrders, LIMIT_MIN_USD } from "./limit";
 import type { PendingAction, TxRequest } from "./actions";
 
 export type { PendingAction, TxRequest };
@@ -484,6 +485,78 @@ export const TOOLS = [
       const r = buildReport(p, dels);
       const lines = r.checks.map((c) => `${c.ok ? "✓" : "✗"} ${c.label}: ${c.detail}${c.fix ? ` (fix: ${c.fix.tool})` : ""}`);
       return { text: `Wallet ${short(a, 6)} grade: ${r.grade} (${r.score}/100). Net worth ${fmtUsd(r.netUsd)} across ${r.assets} assets.\n${lines.join("\n")}\nFull card: https://www.sundial-sol.com/utilities#report`, data: r };
+    },
+  }),
+  def({
+    name: "prepare_limit_order",
+    description: `Limit order through Jupiter (Sundial's safe version of sniping): buy a token automatically when its price drops to a target, or sell when it rises to one (take profit). The user signs one transaction that locks the input in a Jupiter order; Jupiter's keepers fill it on-chain when the market reaches the price. Sundial never holds keys. Give either price_usd (target token price) or change_pct (relative to now, e.g. -20 = buy 20% below now, 50 = sell 50% above now). Minimum order $${LIMIT_MIN_USD}. Buys must be below the current price and sells above it; otherwise suggest a normal swap.`,
+    readOnly: false,
+    schema: z.object({
+      side: z.enum(["buy", "sell"]),
+      token: z.string().describe("The token to buy or sell (symbol or mint)"),
+      amount: z.number().positive().describe("buy: how much of pay_with to spend; sell: how many tokens to sell"),
+      pay_with: z.string().optional().describe("buy: token to spend, default SOL. sell: token to receive, default SOL"),
+      price_usd: z.number().positive().optional(),
+      change_pct: z.number().min(-99).max(10000).optional(),
+      expires_hours: z.number().positive().max(24 * 90).optional().describe("Default: never expires (cancel any time)"),
+    }),
+    run: async ({ side, token, amount, pay_with, price_usd, change_pct, expires_hours }, ctx) => {
+      const wallet = needWallet(ctx);
+      const [t, q] = await Promise.all([resolveToken(token), resolveToken(pay_with || "SOL")]);
+      if (t.id === q.id) throw new Error("Pick two different tokens.");
+      const px = await getPrices([t.id, q.id]);
+      const cur = px[t.id]?.usdPrice, qp = px[q.id]?.usdPrice;
+      if (!cur || !qp) throw new Error(`No live USD price for ${!cur ? t.symbol : q.symbol}, so a price target can't be set.`);
+      const target = price_usd ?? (change_pct != null ? cur * (1 + change_pct / 100) : null);
+      if (!target) throw new Error("Give a target: a USD price (price_usd) or a % move from now (change_pct).");
+      if (side === "buy" && target >= cur) throw new Error(`${t.symbol} is $${cur.toPrecision(4)} now, already at or below $${target.toPrecision(4)}. A normal swap buys it right away.`);
+      if (side === "sell" && target <= cur) throw new Error(`${t.symbol} is $${cur.toPrecision(4)} now, already at or above $${target.toPrecision(4)}. A normal swap sells it right away. (Limit orders can't be stop-losses.)`);
+      const input = side === "buy" ? q : t, output = side === "buy" ? t : q;
+      const usd = amount * (side === "buy" ? qp : cur);
+      if (usd < LIMIT_MIN_USD) throw new Error(`Jupiter limit orders must be at least $${LIMIT_MIN_USD}; this one is about $${usd.toFixed(2)}.`);
+      const makingRaw = toRaw(amount, input.decimals);
+      await requireBalance(input, wallet, makingRaw);
+      const outAmount = side === "buy" ? (amount * qp) / target : (amount * target) / qp;
+      const takingRaw = toRaw(outAmount, output.decimals);
+      const expiresAt = expires_hours ? Date.now() + expires_hours * 3600_000 : undefined;
+      const o = await createLimitOrder({ maker: wallet, inputMint: input.id, outputMint: output.id, makingRaw, takingRaw, expiresAt });
+      const pct = ((target / cur - 1) * 100).toFixed(1);
+      const a = action({
+        kind: "limit", wallet, steps: [{ tx: o.transaction, label: `Place limit ${side}` }],
+        title: side === "buy" ? `Limit buy ${t.symbol} at $${target.toPrecision(4)}` : `Limit sell ${t.symbol} at $${target.toPrecision(4)}`,
+        summary: `${side === "buy" ? `Locks ${fmtNum(amount)} ${q.symbol} in a Jupiter order that buys ${t.symbol}` : `Locks ${fmtNum(amount)} ${t.symbol} in a Jupiter order that sells for ${q.symbol}`} automatically when ${t.symbol} reaches $${target.toPrecision(4)} (${pct}% from now). Cancel any time to get it back.`,
+        details: { "Trigger price": `$${target.toPrecision(4)} per ${t.symbol}`, "Price now": `$${cur.toPrecision(4)} (${pct}%)`, "You lock": `${fmtNum(amount)} ${input.symbol}`, "You get": `≈ ${fmtNum(outAmount)} ${output.symbol}`, Expires: expiresAt ? new Date(expiresAt).toUTCString().replace(" GMT", " UTC") : "Never (cancel any time)", "Filled by": "Jupiter keepers, on-chain", Order: o.order },
+      });
+      return { text: `Prepared: ${a.title}. ${a.summary} ${notSent}`, action: a, data: { order: o.order, target, current: cur } };
+    },
+  }),
+  def({
+    name: "list_limit_orders",
+    description: "List the connected wallet's (or any address's) open Jupiter limit orders: what's locked, the target, and the order id for cancelling.",
+    readOnly: true,
+    schema: z.object({ address: z.string().optional() }),
+    run: async ({ address }, ctx) => {
+      const a = address || needWallet(ctx);
+      if (!isValidAddress(a)) throw new Error("That is not a valid Solana address.");
+      const orders = await activeLimitOrders(a);
+      if (!orders.length) return { text: `No open limit orders for ${short(a, 6)}.`, data: { orders } };
+      const meta = await Promise.all(orders.flatMap((o) => [tokenMeta(o.inputMint).catch(() => null), tokenMeta(o.outputMint).catch(() => null)]));
+      const lines = orders.map((o, i) => { const si = meta[i * 2]?.symbol ?? short(o.inputMint), so = meta[i * 2 + 1]?.symbol ?? short(o.outputMint); return `${fmtNum(o.remainingMakingAmount)} ${si} → ${fmtNum(o.takingAmount)} ${so} (rate ${fmtNum(o.takingAmount / (o.makingAmount || 1))} ${so}/${si})${o.expiredAt ? ` · expires ${o.expiredAt}` : ""} · order ${o.orderKey}`; });
+      return { text: `${orders.length} open limit order${orders.length > 1 ? "s" : ""}:\n${lines.join("\n")}`, data: { orders } };
+    },
+  }),
+  def({
+    name: "prepare_cancel_limit_order",
+    description: "Cancel one open Jupiter limit order (give its order id) or all of them, returning the locked tokens to the wallet.",
+    readOnly: false,
+    schema: z.object({ order: z.string().optional().describe("Order id from list_limit_orders; omit to cancel all") }),
+    run: async ({ order }, ctx) => {
+      const wallet = needWallet(ctx);
+      if (order && !isValidAddress(order)) throw new Error("That order id doesn't look right. Run list_limit_orders to get it.");
+      const txs = await cancelLimitOrders(wallet, order).catch((e: Error) => { throw new Error(/no orders/i.test(e.message) ? "There are no open limit orders to cancel." : e.message); });
+      if (!txs.length) throw new Error("There are no open limit orders to cancel.");
+      const a = action({ kind: "cancel", wallet, steps: txs.map((tx, i) => ({ tx, label: `Cancel limit order${txs.length > 1 ? ` (${i + 1}/${txs.length})` : ""}` })), title: order ? "Cancel limit order" : "Cancel all limit orders", summary: `Close ${order ? "the order" : "every open order"} and return the locked tokens to your wallet.${prompts(txs.length)}`, details: order ? { Order: order } : { Transactions: String(txs.length) } });
+      return { text: `Prepared: ${a.title}. ${notSent}`, action: a };
     },
   }),
   def({

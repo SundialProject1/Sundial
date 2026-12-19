@@ -9,7 +9,7 @@ export type TxRequest = { tx: string; label: string };
 
 export type PendingAction = {
   id: string;
-  kind: "swap" | "transfer" | "batch" | "wrap" | "unwrap" | "revoke" | "close";
+  kind: "swap" | "transfer" | "batch" | "wrap" | "unwrap" | "revoke" | "close" | "limit" | "cancel";
   title: string;
   summary: string;
   details: Record<string, string>;
